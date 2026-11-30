@@ -3,7 +3,7 @@ info:
   title: Spire Scrims REST API
   version: 1.0.0
   description: |
-    HTTP API for external tools to manage scrims, lobbies, lobby players, lobby scores, and point systems.
+    HTTP API for external tools to manage scrims, events, lobbies, lobby players, lobby scores, and point systems.
 
     ## Authentication
     Every request needs a bearer token: `Authorization: Bearer <api-key>`.
@@ -27,9 +27,19 @@ info:
     6. `POST /api/lobbies/{lobbyId}/players` — fill each lobby, referencing
        players by `playerIds` and/or `discordIds`
 
+    ## Running an event
+    Events are Solos match-point games with a single lobby.
+    1. `POST /api/events` — create the event with its roster; the response
+       includes the event's lobby
+    2. Change the roster later with the `/api/lobbies/{lobbyId}/players`
+       endpoints; they keep the event roster in sync
+    3. Score that lobby with the steps below
+    4. `GET /api/events/{eventId}` — standings, who is on match point, and
+       the winner, worked out from the scores
+
     ## Scoring a lobby
     1. `GET /api/lobbies/{lobbyId}/map-lineup` — get each map's `id` and
-       `mapIndex` for the lobby's scrim
+       `mapIndex` for the lobby's scrim or event
     2. `GET /api/lobbies/{lobbyId}/point-system` — the scoring field names
        and values to use as `score` keys
     3. `GET /api/lobbies/{lobbyId}/players` — the players you can score
@@ -53,6 +63,8 @@ tags:
     description: Create players.
   - name: Scrims
     description: Create and delete scrims.
+  - name: Events
+    description: Create match-point events and read their standings.
   - name: Lobbies
     description: Create and delete lobbies, and manage each lobby's roster.
   - name: Scores
@@ -261,6 +273,62 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "503": { $ref: "#/components/responses/KeyNotConfigured" }
 
+  /api/events:
+    post:
+      tags: [Events]
+      summary: Create an event
+      description: >
+        Creates a Solos match-point event in the given season, adds the
+        roster, and creates the event's only lobby with the roster in it.
+        Score that lobby with `PUT /api/lobbies/{lobbyId}/scores`. Unknown
+        players fail the whole request with `400` and nothing is created.
+      operationId: createEvent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateEventRequest" }
+            example:
+              name: Spire Cup
+              seasonId: k57...
+              pointSystemId: m12...
+              mapLineupId: n34...
+              matchPointConfig: { threshold: 80, minMaps: 6, maxMaps: 15, maxPoints: 120 }
+              discordIds: ["123456789012345678", "234567890123456789"]
+      responses:
+        "201":
+          description: Event and its lobby created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreateEventResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/KeyNotConfigured" }
+
+  /api/events/{eventId}:
+    get:
+      tags: [Events]
+      summary: Get an event's standings
+      description: >
+        Returns the event's settings, its lobby, and the live standings
+        worked out from the lobby's scores. `winnerId` is the winner an admin
+        picked, or the first map that decided the event under its
+        match-point rules; it stays `null` while the event is undecided or
+        tied after the tiebreakers.
+      operationId: getEvent
+      parameters:
+        - $ref: "#/components/parameters/eventId"
+      responses:
+        "200":
+          description: The event and its standings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/KeyNotConfigured" }
+
   /api/lobbies:
     post:
       tags: [Lobbies]
@@ -291,7 +359,8 @@ paths:
       summary: Delete a lobby
       description: >
         Deletes the lobby and its scores; remaining lobbies in the scrim are
-        renumbered.
+        renumbered. An event's lobby can't be deleted (`400`); change its
+        players instead.
       operationId: deleteLobby
       parameters:
         - $ref: "#/components/parameters/lobbyId"
@@ -359,9 +428,9 @@ paths:
       tags: [Scores]
       summary: Get a lobby's map lineup
       description: >
-        The map lineup attached to the lobby's scrim, with each map's
+        The map lineup attached to the lobby's scrim or event, with each map's
         `mapIndex`. Use `id` + `mapIndex` when submitting or filtering scores.
-        `mapLineup` is `null` when the scrim has no lineup attached.
+        `mapLineup` is `null` when no lineup is attached.
       operationId: getLobbyMapLineup
       parameters:
         - $ref: "#/components/parameters/lobbyId"
@@ -381,9 +450,9 @@ paths:
       tags: [Scores]
       summary: Get a lobby's point system
       description: >
-        The point system attached to the lobby's scrim. Its `fields` names are
-        the keys to use in `score` when submitting scores. `pointSystem` is
-        `null` when the scrim has no point system attached.
+        The point system attached to the lobby's scrim or event. Its `fields`
+        names are the keys to use in `score` when submitting scores.
+        `pointSystem` is `null` when no point system is attached.
       operationId: getLobbyPointSystem
       parameters:
         - $ref: "#/components/parameters/lobbyId"
@@ -445,7 +514,10 @@ paths:
 
 
         After saving, placement points, EPP bonuses and the map winner are
-        recalculated for the whole map using the scrim's point system. Every
+        recalculated for the whole map using the scrim's or event's point
+        system. EPP applies by default to event lobbies and to scrim lobbies
+        with 6 or more players; an admin can override it per lobby in the
+        app. Every
         player must already be in the lobby; any invalid entry fails the whole
         request with `400` and nothing is saved. Returns all scores for that
         map after the update.
@@ -499,12 +571,20 @@ components:
       required: true
       schema: { type: string }
       description: Opaque scrim ID from `POST /api/scrims` or `GET /api/scrims`.
+    eventId:
+      name: eventId
+      in: path
+      required: true
+      schema: { type: string }
+      description: Opaque event ID from `POST /api/events`.
     lobbyId:
       name: lobbyId
       in: path
       required: true
       schema: { type: string }
-      description: Opaque lobby ID from `POST /api/lobbies` or `GET /api/scrims/{scrimId}/lobbies`.
+      description: >
+        Opaque lobby ID from `POST /api/lobbies`,
+        `GET /api/scrims/{scrimId}/lobbies` or `POST /api/events`.
 
   requestBodies:
     PlayerIds:
@@ -702,6 +782,83 @@ components:
           minLength: 1
           description: Optional ID from `GET /api/map-lineups`.
           example: "n34lineup"
+
+    CreateEventRequest:
+      type: object
+      additionalProperties: false
+      required: [name, seasonId]
+      description: >
+        `playerIds` and `discordIds` are optional and combined when both are
+        given, up to 12 players in total.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: Display name for the event.
+          example: Spire Cup
+        seasonId:
+          type: string
+          minLength: 1
+          description: ID from `GET /api/seasons`.
+          example: "k57season"
+        isPrivate:
+          type: boolean
+          default: false
+          description: Hide the event from public views.
+        pointSystemId:
+          type: string
+          minLength: 1
+          description: Optional ID from `GET /api/point-systems`.
+          example: "m12points"
+        mapLineupId:
+          type: string
+          minLength: 1
+          description: Optional ID from `GET /api/map-lineups`.
+          example: "n34lineup"
+        startsAt:
+          $ref: "#/components/schemas/Timestamp"
+          description: Optional scheduled start, shown as a countdown on the event page.
+        matchPointConfig:
+          type: object
+          additionalProperties: false
+          required: [threshold, minMaps]
+          description: >
+            Match-point rules. A player who reaches `threshold` is on match
+            point and wins the event by winning a later map. Passing
+            `maxPoints` wins outright, and on map `maxMaps` the leader wins.
+            A win before `minMaps` maps counts as an early win. Defaults to
+            `{ threshold: 80, minMaps: 6, maxMaps: 15, maxPoints: 120 }`.
+          properties:
+            threshold:
+              type: number
+              description: Points needed to reach match point.
+              example: 80
+            minMaps:
+              type: integer
+              description: Wins before this many maps are early wins.
+              example: 6
+            maxMaps:
+              type: integer
+              description: Optional last map; its leader wins. Omit for no cap.
+              example: 15
+            maxPoints:
+              type: number
+              description: Optional score that wins outright once passed. Omit for no cap.
+              example: 120
+        playerIds:
+          type: array
+          maxItems: 12
+          description: Roster player IDs from `GET /api/players`.
+          items: { $ref: "#/components/schemas/ResourceId" }
+          example: ["j97player", "j98player"]
+        discordIds:
+          type: array
+          maxItems: 12
+          description: >
+            Roster Discord user IDs (snowflakes). Only works for players
+            with a Discord ID linked.
+          items: { type: string, minLength: 1 }
+          example: ["123456789012345678"]
 
     CreatePlayerRequest:
       type: object
@@ -903,7 +1060,7 @@ components:
           nullable: true
           additionalProperties: false
           required: [id, name, pointSystem]
-          description: The scrim's point system, or `null` when none is attached.
+          description: The scrim's or event's point system, or `null` when none is attached.
           properties:
             id: { $ref: "#/components/schemas/ResourceId" }
             name:
@@ -959,6 +1116,81 @@ components:
       properties:
         scrim: { $ref: "#/components/schemas/Scrim" }
 
+    EventResponse:
+      type: object
+      additionalProperties: false
+      required: [event]
+      properties:
+        event:
+          type: object
+          additionalProperties: false
+          required:
+            [id, name, isPrivate, seasonId, pointSystemId, mapLineupId, matchPointConfig,
+             lobbyId, mapsPlayed, winnerId, earlyWinner, standings]
+          properties:
+            id: { $ref: "#/components/schemas/ResourceId" }
+            name: { type: string, example: Spire Cup }
+            isPrivate: { type: boolean }
+            seasonId: { type: string, nullable: true, example: "k57season" }
+            pointSystemId: { type: string, nullable: true, example: "m12points" }
+            mapLineupId: { type: string, nullable: true, example: "n34lineup" }
+            matchPointConfig:
+              type: object
+              additionalProperties: false
+              required: [threshold, minMaps]
+              description: The event's match-point rules; see `POST /api/events`.
+              properties:
+                threshold: { type: number, example: 80 }
+                minMaps: { type: integer, example: 6 }
+                maxMaps: { type: integer, example: 15 }
+                maxPoints: { type: number, example: 120 }
+            lobbyId:
+              type: string
+              nullable: true
+              description: The event's lobby, to score with `PUT /api/lobbies/{lobbyId}/scores`.
+              example: "q42lobby"
+            mapsPlayed:
+              type: integer
+              description: Maps with scores so far.
+              example: 3
+            winnerId:
+              type: string
+              nullable: true
+              description: Player ID of the winner, or `null` while undecided.
+              example: "j97player"
+            earlyWinner:
+              type: boolean
+              description: True when the winner won before `minMaps` maps were played.
+            standings:
+              type: array
+              description: >
+                Leaderboard, winner first, then by mission points and the
+                tiebreakers (wins, eliminations, objectives). Players still
+                tied share a rank. Roster players without scores are included
+                with 0 points.
+              items:
+                type: object
+                additionalProperties: false
+                required: [playerId, name, discordId, rank, missionPoints, wins, elims, objectives, onMatchPoint]
+                properties:
+                  playerId: { $ref: "#/components/schemas/ResourceId" }
+                  name: { type: string, nullable: true, example: 1stGlitch }
+                  discordId: { type: string, nullable: true, example: "123456789012345678" }
+                  rank: { type: integer, minimum: 1, example: 1 }
+                  missionPoints:
+                    type: number
+                    description: Total points across all maps.
+                    example: 84
+                  wins: { type: integer, description: Map wins., example: 2 }
+                  elims: { type: number, description: Eliminations., example: 9 }
+                  objectives:
+                    type: number
+                    description: Terminals hacked plus podium finishes.
+                    example: 4
+                  onMatchPoint:
+                    type: boolean
+                    description: True once the player has reached `threshold`.
+
     ScrimLobbiesResponse:
       type: object
       additionalProperties: false
@@ -978,6 +1210,20 @@ components:
           type: string
           description: ID of the newly created scrim.
           example: "p88scrim"
+
+    CreateEventResponse:
+      type: object
+      additionalProperties: false
+      required: [eventId, lobby]
+      properties:
+        eventId:
+          type: string
+          description: ID of the newly created event.
+          example: "e21event"
+        lobby: { $ref: "#/components/schemas/CreatedLobby" }
+      example:
+        eventId: "e21event"
+        lobby: { id: "q42lobby", number: 1, players: ["j97player", "j98player"] }
 
     CreateLobbyResponse:
       type: object
@@ -1040,7 +1286,7 @@ components:
           nullable: true
           additionalProperties: false
           required: [id, name, maps]
-          description: The scrim's map lineup, or `null` when none is attached.
+          description: The scrim's or event's map lineup, or `null` when none is attached.
           properties:
             id: { $ref: "#/components/schemas/ResourceId" }
             name:
@@ -1200,8 +1446,9 @@ components:
         calculatedPlacementPoints:
           type: number
           description: >
-            Placement points from the point system plus any EPP bonus. `0`
-            when the point system has no placement points.
+            Placement points from the point system plus any EPP bonus, so it
+            can be non-zero even when placement points are off. `0` when
+            neither applies.
           example: 3
         isMapWinner:
           type: boolean
