@@ -33,8 +33,9 @@ info:
        includes the event's lobby
     2. Change the roster later with the `/api/lobbies/{lobbyId}/players`
        endpoints; they keep the event roster in sync
-    3. Score that lobby with the steps below. Standings and the winner are
-       worked out from the scores
+    3. Score that lobby with the steps below
+    4. `GET /api/events/{eventId}` — standings, who is on match point, and
+       the winner, worked out from the scores
 
     ## Scoring a lobby
     1. `GET /api/lobbies/{lobbyId}/map-lineup` — get each map's `id` and
@@ -63,7 +64,7 @@ tags:
   - name: Scrims
     description: Create and delete scrims.
   - name: Events
-    description: Create match-point events.
+    description: Create match-point events and read their standings.
   - name: Lobbies
     description: Create and delete lobbies, and manage each lobby's roster.
   - name: Scores
@@ -304,6 +305,30 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "503": { $ref: "#/components/responses/KeyNotConfigured" }
 
+  /api/events/{eventId}:
+    get:
+      tags: [Events]
+      summary: Get an event's standings
+      description: >
+        Returns the event's settings, its lobby, and the live standings
+        worked out from the lobby's scores. `winnerId` is the winner an admin
+        picked, or the first map that decided the event under its
+        match-point rules; it stays `null` while the event is undecided or
+        tied after the tiebreakers.
+      operationId: getEvent
+      parameters:
+        - $ref: "#/components/parameters/eventId"
+      responses:
+        "200":
+          description: The event and its standings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/KeyNotConfigured" }
+
   /api/lobbies:
     post:
       tags: [Lobbies]
@@ -542,12 +567,20 @@ components:
       required: true
       schema: { type: string }
       description: Opaque scrim ID from `POST /api/scrims` or `GET /api/scrims`.
+    eventId:
+      name: eventId
+      in: path
+      required: true
+      schema: { type: string }
+      description: Opaque event ID from `POST /api/events`.
     lobbyId:
       name: lobbyId
       in: path
       required: true
       schema: { type: string }
-      description: Opaque lobby ID from `POST /api/lobbies` or `GET /api/scrims/{scrimId}/lobbies`.
+      description: >
+        Opaque lobby ID from `POST /api/lobbies`,
+        `GET /api/scrims/{scrimId}/lobbies` or `POST /api/events`.
 
   requestBodies:
     PlayerIds:
@@ -1078,6 +1111,81 @@ components:
       required: [scrim]
       properties:
         scrim: { $ref: "#/components/schemas/Scrim" }
+
+    EventResponse:
+      type: object
+      additionalProperties: false
+      required: [event]
+      properties:
+        event:
+          type: object
+          additionalProperties: false
+          required:
+            [id, name, isPrivate, seasonId, pointSystemId, mapLineupId, matchPointConfig,
+             lobbyId, mapsPlayed, winnerId, earlyWinner, standings]
+          properties:
+            id: { $ref: "#/components/schemas/ResourceId" }
+            name: { type: string, example: Spire Cup }
+            isPrivate: { type: boolean }
+            seasonId: { type: string, nullable: true, example: "k57season" }
+            pointSystemId: { type: string, nullable: true, example: "m12points" }
+            mapLineupId: { type: string, nullable: true, example: "n34lineup" }
+            matchPointConfig:
+              type: object
+              additionalProperties: false
+              required: [threshold, minMaps]
+              description: The event's match-point rules; see `POST /api/events`.
+              properties:
+                threshold: { type: number, example: 80 }
+                minMaps: { type: integer, example: 6 }
+                maxMaps: { type: integer, example: 15 }
+                maxPoints: { type: number, example: 120 }
+            lobbyId:
+              type: string
+              nullable: true
+              description: The event's lobby, to score with `PUT /api/lobbies/{lobbyId}/scores`.
+              example: "q42lobby"
+            mapsPlayed:
+              type: integer
+              description: Maps with scores so far.
+              example: 3
+            winnerId:
+              type: string
+              nullable: true
+              description: Player ID of the winner, or `null` while undecided.
+              example: "j97player"
+            earlyWinner:
+              type: boolean
+              description: True when the winner won before `minMaps` maps were played.
+            standings:
+              type: array
+              description: >
+                Leaderboard, winner first, then by mission points and the
+                tiebreakers (wins, eliminations, objectives). Players still
+                tied share a rank. Roster players without scores are included
+                with 0 points.
+              items:
+                type: object
+                additionalProperties: false
+                required: [playerId, name, discordId, rank, missionPoints, wins, elims, objectives, onMatchPoint]
+                properties:
+                  playerId: { $ref: "#/components/schemas/ResourceId" }
+                  name: { type: string, nullable: true, example: 1stGlitch }
+                  discordId: { type: string, nullable: true, example: "123456789012345678" }
+                  rank: { type: integer, minimum: 1, example: 1 }
+                  missionPoints:
+                    type: number
+                    description: Total points across all maps.
+                    example: 84
+                  wins: { type: integer, description: Map wins., example: 2 }
+                  elims: { type: number, description: Eliminations., example: 9 }
+                  objectives:
+                    type: number
+                    description: Terminals hacked plus podium finishes.
+                    example: 4
+                  onMatchPoint:
+                    type: boolean
+                    description: True once the player has reached `threshold`.
 
     ScrimLobbiesResponse:
       type: object
