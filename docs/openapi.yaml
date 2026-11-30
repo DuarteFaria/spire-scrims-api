@@ -359,7 +359,8 @@ paths:
       summary: Delete a lobby
       description: >
         Deletes the lobby and its scores; remaining lobbies in the scrim are
-        renumbered.
+        renumbered. An event's lobby can't be deleted (`400`); change its
+        players instead.
       operationId: deleteLobby
       parameters:
         - $ref: "#/components/parameters/lobbyId"
@@ -427,9 +428,9 @@ paths:
       tags: [Scores]
       summary: Get a lobby's map lineup
       description: >
-        The map lineup attached to the lobby's scrim, with each map's
+        The map lineup attached to the lobby's scrim or event, with each map's
         `mapIndex`. Use `id` + `mapIndex` when submitting or filtering scores.
-        `mapLineup` is `null` when the scrim has no lineup attached.
+        `mapLineup` is `null` when no lineup is attached.
       operationId: getLobbyMapLineup
       parameters:
         - $ref: "#/components/parameters/lobbyId"
@@ -449,9 +450,9 @@ paths:
       tags: [Scores]
       summary: Get a lobby's point system
       description: >
-        The point system attached to the lobby's scrim. Its `fields` names are
-        the keys to use in `score` when submitting scores. `pointSystem` is
-        `null` when the scrim has no point system attached.
+        The point system attached to the lobby's scrim or event. Its `fields`
+        names are the keys to use in `score` when submitting scores.
+        `pointSystem` is `null` when no point system is attached.
       operationId: getLobbyPointSystem
       parameters:
         - $ref: "#/components/parameters/lobbyId"
@@ -513,7 +514,10 @@ paths:
 
 
         After saving, placement points, EPP bonuses and the map winner are
-        recalculated for the whole map using the scrim's point system. Every
+        recalculated for the whole map using the scrim's or event's point
+        system. EPP applies by default to event lobbies and to scrim lobbies
+        with 6 or more players; an admin can override it per lobby in the
+        app. Every
         player must already be in the lobby; any invalid entry fails the whole
         request with `400` and nothing is saved. Returns all scores for that
         map after the update.
@@ -1056,7 +1060,7 @@ components:
           nullable: true
           additionalProperties: false
           required: [id, name, pointSystem]
-          description: The scrim's point system, or `null` when none is attached.
+          description: The scrim's or event's point system, or `null` when none is attached.
           properties:
             id: { $ref: "#/components/schemas/ResourceId" }
             name:
@@ -1282,7 +1286,7 @@ components:
           nullable: true
           additionalProperties: false
           required: [id, name, maps]
-          description: The scrim's map lineup, or `null` when none is attached.
+          description: The scrim's or event's map lineup, or `null` when none is attached.
           properties:
             id: { $ref: "#/components/schemas/ResourceId" }
             name:
@@ -1442,8 +1446,9 @@ components:
         calculatedPlacementPoints:
           type: number
           description: >
-            Placement points from the point system plus any EPP bonus. `0`
-            when the point system has no placement points.
+            Placement points from the point system plus any EPP bonus, so it
+            can be non-zero even when placement points are off. `0` when
+            neither applies.
           example: 3
         isMapWinner:
           type: boolean
